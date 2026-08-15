@@ -1,12 +1,11 @@
-"""
-sparse binary matrix
-"""
+"""Sparse binary matrix and the statistics used by cross-associations."""
 # pylint: disable=invalid-name
 
-from collections import Counter, defaultdict
+from collections import Counter
 
 import numpy as np
 from numpy import ceil, exp, log2
+from scipy import sparse
 
 
 def entropy_bits(ary):
@@ -41,27 +40,28 @@ class Matrix:
     """Sparse binary matrix and its cross-association parameters."""
 
     def __init__(self, matrix_object, self_graph=False):
-        # the _matrix object is assumed to be a csc matrix
-        self._matrix = matrix_object
+        self._matrix = sparse.csc_matrix(matrix_object, copy=True)
+        self._matrix.sum_duplicates()
+        self._matrix.eliminate_zeros()
         num_rows, num_cols = self._matrix.shape
+        if num_rows == 0 or num_cols == 0:
+            raise ValueError("matrix dimensions must be positive")
         if self_graph and num_rows != num_cols:
             raise ValueError("a self-graph adjacency matrix must be square")
         self._self_graph = self_graph
-        self._row_clusters = [0] * num_rows
-        self._col_clusters = [0] * num_cols
+        self._row_clusters = np.zeros(num_rows, dtype=np.int64)
+        self._col_clusters = np.zeros(num_cols, dtype=np.int64)
+        self._row_cluster_sizes = np.array([num_rows], dtype=np.int64)
+        self._col_cluster_sizes = np.array([num_cols], dtype=np.int64)
         self._D_non_zero = None
-        self._cached_max_row_cluster = max(self._row_clusters)
-        self._cached_max_col_cluster = max(self._col_clusters)
-        self._dok_copy = matrix_object.asformat("dok")
-        self._csr_copy = matrix_object.asformat("csr")
+        self._csr_copy = self._matrix.tocsr()
 
-    @staticmethod
-    def _cluster_sizes(ary, max_idx):
-        c = Counter(ary)
-        zeros = [0] * (max_idx + 1)
-        for cidx in c:
-            zeros[cidx] += c[cidx]
-        return zeros
+        # CSR does not store a row index for each value. Cache it once so a
+        # block-count table can be rebuilt in one vectorized pass over edges.
+        self._edge_rows = np.repeat(
+            np.arange(num_rows, dtype=np.int64),
+            np.diff(self._csr_copy.indptr),
+        )
 
     @property
     def matrix(self):
@@ -80,66 +80,88 @@ class Matrix:
         """
         Return array of column cluster assignments
         """
-        return self._col_clusters
+        return self._col_clusters.tolist()
 
     @property
     def row_clusters(self):
         """
         Return array of row cluster assignments
         """
-        return self._row_clusters
+        return self._row_clusters.tolist()
+
+    def cluster_snapshot(self):
+        """Return a detached snapshot of both cluster assignments."""
+        return self.row_clusters, self.col_clusters
+
+    def restore_clusters(self, snapshot):
+        """Restore assignments and invalidate all derived statistics."""
+        row_clusters, col_clusters = snapshot
+        if len(row_clusters) != self._matrix.shape[0] or \
+                len(col_clusters) != self._matrix.shape[1]:
+            raise ValueError("cluster snapshot dimensions do not match the matrix")
+        row_clusters = np.asarray(row_clusters, dtype=np.int64)
+        col_clusters = np.asarray(col_clusters, dtype=np.int64)
+        if self._self_graph and not np.array_equal(row_clusters, col_clusters):
+            raise ValueError("self-graph cluster snapshot must be tied")
+
+        self._row_clusters = row_clusters.copy()
+        self._col_clusters = col_clusters.copy()
+        self._row_cluster_sizes = np.bincount(self._row_clusters)
+        self._col_cluster_sizes = np.bincount(self._col_clusters)
+        self._D_non_zero = None
 
     @staticmethod
     def _resequence(cluster_labels):
         """
-        Yield a squashed version of the cluster indexes.
+        Return cluster indexes resequenced without gaps.
         :param cluster_labels: the cluster index values
         """
-        mp = {b: a for a, b in enumerate(sorted(np.unique(cluster_labels)))}
-        for elem in cluster_labels:
-            yield mp[elem]
+        _, labels = np.unique(cluster_labels, return_inverse=True)
+        return labels
 
     def defrag_clusters(self):
         """
         Remove empty clusters
         """
-        self._row_clusters = [_ for _ in self._resequence(self._row_clusters)]
-        self._col_clusters = [_ for _ in self._resequence(self._col_clusters)]
-        self._D_non_zero = None
-        self._cached_max_col_cluster = max(self._col_clusters)
-        self._cached_max_row_cluster = max(self._row_clusters)
+        row_ids = np.unique(self._row_clusters)
+        col_ids = np.unique(self._col_clusters)
+        block_counts = self.D_non_zero[np.ix_(row_ids, col_ids)]
+
+        self._row_clusters = self._resequence(self._row_clusters)
+        self._col_clusters = self._resequence(self._col_clusters)
+        self._row_cluster_sizes = self._row_cluster_sizes[row_ids]
+        self._col_cluster_sizes = self._col_cluster_sizes[col_ids]
+        self._D_non_zero = block_counts
         if self._self_graph:
-            assert self._row_clusters == self._col_clusters
+            assert np.array_equal(self._row_clusters, self._col_clusters)
 
     @property
     def row_cluster_sizes(self):
         """
         Return array of row cluster sizes, including empty clusters
         """
-        return self._cluster_sizes(self._row_clusters,
-                                   self._cached_max_row_cluster)
+        return self._row_cluster_sizes.tolist()
 
     @property
     def col_cluster_sizes(self):
         """
         Return array of col cluster sizes, including empty clusters
         """
-        return self._cluster_sizes(self._col_clusters,
-                                   self._cached_max_col_cluster)
+        return self._col_cluster_sizes.tolist()
 
     @property
     def num_row_clusters(self):
         """
         Return the number of row clusters
         """
-        return len(self.row_cluster_sizes)
+        return len(self._row_cluster_sizes)
 
     @property
     def num_col_clusters(self):
         """
         Return the number of column clusters
         """
-        return len(self.col_cluster_sizes)
+        return len(self._col_cluster_sizes)
 
     @property
     def D_non_zero(self):
@@ -150,14 +172,20 @@ class Matrix:
         possible
         """
         if self._D_non_zero is None:
-            self._D_non_zero = np.zeros(
-                (self.num_row_clusters, self.num_col_clusters))
-            for i in range(self.num_row_clusters):
-                rX = np.ravel(np.nonzero(np.array(self._row_clusters) == i))
-                for j in range(self.num_col_clusters):
-                    cX = np.ravel(np.nonzero(np.array(self._col_clusters) == j))
-                    self._D_non_zero[i, j] = np.sum(self._dok_copy[rX, :][:, cX])       
+            self._D_non_zero = self._rebuild_non_zero_counts()
         return self._D_non_zero
+
+    def _rebuild_non_zero_counts(self):
+        """Count nonzeros by row/column cluster in one pass over the edges."""
+        block_ids = (
+            self._row_clusters[self._edge_rows] * self.num_col_clusters
+            + self._col_clusters[self._csr_copy.indices]
+        )
+        return np.bincount(
+            block_ids,
+            weights=self._csr_copy.data,
+            minlength=self.num_row_clusters * self.num_col_clusters,
+        ).reshape(self.num_row_clusters, self.num_col_clusters)
 
     @property
     def co_cluster_sizes(self):
@@ -165,16 +193,13 @@ class Matrix:
         Return the co-cluster sizes (Nxy)
         """
         return np.outer(
-            self.row_cluster_sizes,
-            self.col_cluster_sizes
+            self._row_cluster_sizes,
+            self._col_cluster_sizes,
         )
 
     def _entropy_terms(self):
         Dnz = self.D_non_zero
         Nxy = self.co_cluster_sizes
-        if Dnz.shape != Nxy.shape:
-            self._D_non_zero = None
-            Dnz = self.D_non_zero
         Dz = Nxy - Dnz
 
         assert np.all(Dnz >= 0)
@@ -187,6 +212,141 @@ class Matrix:
         entropy_terms = np.multiply(Dz, entropy_bits(Pz)) + \
             np.multiply(Dnz, entropy_bits(Pnz))
         return entropy_terms
+
+    def _code_lengths(self):
+        """Return the zero/one code lengths for the current block model."""
+        block_sizes = self.co_cluster_sizes
+        nonzeros = self.D_non_zero
+        zeros = block_sizes - nonzeros
+        zero_probability = np.divide(
+            zeros,
+            block_sizes,
+            out=np.zeros_like(zeros),
+            where=block_sizes != 0,
+        )
+        nonzero_probability = np.divide(
+            nonzeros,
+            block_sizes,
+            out=np.zeros_like(nonzeros),
+            where=block_sizes != 0,
+        )
+        return entropy_bits(zero_probability), entropy_bits(nonzero_probability)
+
+    def regroup(self, orientation="row"):
+        """Perform one sparse ReGroup assignment sweep.
+
+        Block counts, cluster sizes, and sparse storage stay encapsulated here;
+        the search controller only decides which axis to regroup.
+        """
+        if orientation == "row":
+            return self._regroup_rows()
+        if orientation == "col":
+            return self._regroup_columns()
+        if orientation == "self":
+            if not self._self_graph:
+                raise ValueError("self regrouping requires a self-graph")
+            return self._regroup_self_graph()
+        raise ValueError("orientation must be 'row', 'col', or 'self'")
+
+    def _regroup_rows(self):
+        """Assign every row from sparse edge counts and a fixed block model."""
+        zero_bits, nonzero_bits = self._code_lengths()
+        edge_delta = nonzero_bits - zero_bits
+        zero_costs = zero_bits @ self._col_cluster_sizes
+        new_labels = np.empty(len(self._row_clusters), dtype=np.int64)
+
+        for row in range(len(new_labels)):
+            start, end = self._csr_copy.indptr[row:row + 2]
+            columns = self._csr_copy.indices[start:end]
+            scores = zero_costs.copy()
+            if len(columns):
+                groups = self._col_clusters[columns]
+                scores += edge_delta[:, groups] @ self._csr_copy.data[start:end]
+            new_labels[row] = np.argmin(scores)
+
+        if np.array_equal(new_labels, self._row_clusters):
+            return False
+        self._row_clusters = new_labels
+        self._row_cluster_sizes = np.bincount(
+            new_labels,
+            minlength=self.num_row_clusters,
+        )
+        self._D_non_zero = None
+        return True
+
+    def _regroup_columns(self):
+        """Assign every column from sparse edge counts and a fixed block model."""
+        zero_bits, nonzero_bits = self._code_lengths()
+        edge_delta = nonzero_bits - zero_bits
+        zero_costs = self._row_cluster_sizes @ zero_bits
+        new_labels = np.empty(len(self._col_clusters), dtype=np.int64)
+
+        for column in range(len(new_labels)):
+            start, end = self._matrix.indptr[column:column + 2]
+            rows = self._matrix.indices[start:end]
+            scores = zero_costs.copy()
+            if len(rows):
+                groups = self._row_clusters[rows]
+                scores += self._matrix.data[start:end] @ edge_delta[groups, :]
+            new_labels[column] = np.argmin(scores)
+
+        if np.array_equal(new_labels, self._col_clusters):
+            return False
+        self._col_clusters = new_labels
+        self._col_cluster_sizes = np.bincount(
+            new_labels,
+            minlength=self.num_col_clusters,
+        )
+        self._D_non_zero = None
+        return True
+
+    def _regroup_self_graph(self):
+        """Assign vertices using their incoming and outgoing sparse edges."""
+        if not np.array_equal(self._row_clusters, self._col_clusters):
+            raise RuntimeError("self-graph row and column labels are inconsistent")
+
+        zero_bits, nonzero_bits = self._code_lengths()
+        edge_delta = nonzero_bits - zero_bits
+        labels = self._row_clusters
+        sizes = self._row_cluster_sizes
+        incoming_zero_costs = sizes @ zero_bits
+        outgoing_zero_costs = zero_bits @ sizes
+        diagonal = np.asarray(self._matrix.diagonal()).ravel()
+        new_labels = np.empty(len(labels), dtype=np.int64)
+
+        for vertex, current_group in enumerate(labels):
+            scores = incoming_zero_costs + outgoing_zero_costs
+
+            start, end = self._matrix.indptr[vertex:vertex + 2]
+            incoming_rows = self._matrix.indices[start:end]
+            if len(incoming_rows):
+                incoming_groups = labels[incoming_rows]
+                scores = scores + \
+                    self._matrix.data[start:end] @ edge_delta[incoming_groups, :]
+
+            start, end = self._csr_copy.indptr[vertex:vertex + 2]
+            outgoing_columns = self._csr_copy.indices[start:end]
+            if len(outgoing_columns):
+                outgoing_groups = labels[outgoing_columns]
+                scores = scores + \
+                    edge_delta[:, outgoing_groups] @ self._csr_copy.data[start:end]
+
+            # Incoming and outgoing calculations both include the diagonal.
+            # Replace those two old/new block costs with one new/new cost.
+            diagonal_bits = nonzero_bits if diagonal[vertex] else zero_bits
+            scores -= diagonal_bits[current_group, :] + \
+                diagonal_bits[:, current_group] - np.diag(diagonal_bits)
+            new_labels[vertex] = np.argmin(scores)
+
+        if np.array_equal(new_labels, labels):
+            return False
+        self._row_clusters = new_labels.copy()
+        self._col_clusters = new_labels.copy()
+        tied_sizes = np.bincount(new_labels, minlength=self.num_row_clusters)
+        self._row_cluster_sizes = tied_sizes.copy()
+        self._col_cluster_sizes = tied_sizes.copy()
+        self._D_non_zero = None
+        return True
 
     @property
     def cost(self):
@@ -210,8 +370,8 @@ class Matrix:
         """
         Compute the cost of the cluster sizes
         """
-        return _rc_cluster_cost(self.row_cluster_sizes) + \
-            _rc_cluster_cost(self.col_cluster_sizes)
+        return _rc_cluster_cost(self._row_cluster_sizes) + \
+            _rc_cluster_cost(self._col_cluster_sizes)
 
     def _cluster_entropies(self, orientation="row"):
         """
@@ -221,10 +381,10 @@ class Matrix:
         entropy_terms = self._entropy_terms()
         if orientation == 'col':
             entropy_sums = np.sum(entropy_terms, axis=0)
-            cluster_sizes = self.col_cluster_sizes
+            cluster_sizes = self._col_cluster_sizes
         elif orientation == 'row':
             entropy_sums = np.sum(entropy_terms, axis=1)
-            cluster_sizes = self.row_cluster_sizes
+            cluster_sizes = self._row_cluster_sizes
         elif orientation == 'self':
             if not self._self_graph:
                 raise ValueError("self orientation requires a self-graph")
@@ -258,7 +418,20 @@ class Matrix:
         :param index: index of the cluster to check
         :param orientation: row or col
         """
-        return self._cluster_entropies(orientation=orientation)[index]
+        entropy_terms = self._entropy_terms()
+        if orientation == "row":
+            size = self._row_cluster_sizes[index]
+            entropy = entropy_terms[index, :].sum()
+        elif orientation == "col":
+            size = self._col_cluster_sizes[index]
+            entropy = entropy_terms[:, index].sum()
+        elif orientation == "self" and self._self_graph:
+            size = self._row_cluster_sizes[index]
+            entropy = entropy_terms[index, :].sum() + \
+                entropy_terms[:, index].sum()
+        else:
+            raise ValueError("orientation must be 'row', 'col', or 'self'")
+        return entropy / size if size else 0
 
     def cluster_members(self, index, orientation="row"):
         """
@@ -318,49 +491,41 @@ class Matrix:
             if num_row_clusters != num_col_clusters:
                 raise ValueError("self-graphs require equal row and column cluster counts")
             labels = self._mass_labels(row_mass + col_mass, num_row_clusters)
-            self._row_clusters = labels[:]
-            self._col_clusters = labels[:]
+            self._row_clusters = np.asarray(labels, dtype=np.int64)
+            self._col_clusters = np.asarray(labels, dtype=np.int64)
         else:
-            self._row_clusters = self._mass_labels(row_mass, num_row_clusters)
-            self._col_clusters = self._mass_labels(col_mass, num_col_clusters)
+            self._row_clusters = np.asarray(
+                self._mass_labels(row_mass, num_row_clusters),
+                dtype=np.int64,
+            )
+            self._col_clusters = np.asarray(
+                self._mass_labels(col_mass, num_col_clusters),
+                dtype=np.int64,
+            )
 
-        self._cached_max_row_cluster = max(self._row_clusters)
-        self._cached_max_col_cluster = max(self._col_clusters)
+        self._row_cluster_sizes = np.bincount(
+            self._row_clusters,
+            minlength=num_row_clusters,
+        )
+        self._col_cluster_sizes = np.bincount(
+            self._col_clusters,
+            minlength=num_col_clusters,
+        )
         self._D_non_zero = None
-
-    def _get_row(self, index):
-        row_values = self._csr_copy[index]
-        # if this is scipy, not numpy, get the proper values
-        try:
-            row_values = row_values.toarray()
-        except AttributeError:
-            pass
-        return np.asarray(row_values).ravel()
-
-    def _get_col(self, index):
-        col_values = self._matrix[:, index]
-        # if this is scipy, not numpy, get the proper values
-        try:
-            col_values = col_values.toarray()
-        except AttributeError:
-            pass
-        return np.asarray(col_values).ravel()
 
     def hstack_dnz(self):
         """
         Add a column for new counts
         """
-        extra_cluster = [[0.] for _ in range(self._D_non_zero.shape[0])]
-        self._D_non_zero = np.hstack((self.D_non_zero, extra_cluster))
-        self._cached_max_col_cluster += 1
+        self._D_non_zero = np.pad(self.D_non_zero, ((0, 0), (0, 1)))
+        self._col_cluster_sizes = np.append(self._col_cluster_sizes, 0)
 
     def vstack_dnz(self):
         """
         Add a row for new counts
         """
-        extra_cluster = [0. for _ in range(self._D_non_zero.shape[1])]
-        self._D_non_zero = np.vstack((self.D_non_zero, extra_cluster))
-        self._cached_max_row_cluster += 1
+        self._D_non_zero = np.pad(self.D_non_zero, ((0, 1), (0, 0)))
+        self._row_cluster_sizes = np.append(self._row_cluster_sizes, 0)
 
     @property
     def transformed_matrix(self):
@@ -387,15 +552,23 @@ class Matrix:
         old_col_cluster = self._col_clusters[index]
         if old_col_cluster == new_col_cluster:
             return
-        col_values = self._get_col(index)
-        dnz_deltas = defaultdict(int)
-        for i, v in enumerate(col_values):
-            dnz_deltas[self._row_clusters[i]] += v
-        for k in dnz_deltas:
-            self._D_non_zero[k, old_col_cluster] -= dnz_deltas[k]
-            self._D_non_zero[k, new_col_cluster] += dnz_deltas[k]
+        if not 0 <= new_col_cluster < self.num_col_clusters:
+            raise ValueError("column cluster index out of range")
+
+        start, end = self._matrix.indptr[index:index + 2]
+        rows = self._matrix.indices[start:end]
+        nonzeros_by_cluster = np.bincount(
+            self._row_clusters[rows],
+            weights=self._matrix.data[start:end],
+            minlength=self.num_row_clusters,
+        )
+        block_counts = self.D_non_zero
+        block_counts[:, old_col_cluster] -= nonzeros_by_cluster
+        block_counts[:, new_col_cluster] += nonzeros_by_cluster
 
         self._col_clusters[index] = new_col_cluster
+        self._col_cluster_sizes[old_col_cluster] -= 1
+        self._col_cluster_sizes[new_col_cluster] += 1
 
     def update_row_cluster(self, index, new_row_cluster):
         """
@@ -406,14 +579,22 @@ class Matrix:
         old_row_cluster = self._row_clusters[index]
         if old_row_cluster == new_row_cluster:
             return
-        row_values = self._get_row(index)
-        dnz_deltas = defaultdict(int)
-        for i, v in enumerate(row_values):
-            dnz_deltas[self._col_clusters[i]] += v
-        for k in dnz_deltas:
-            self._D_non_zero[old_row_cluster, k] -= dnz_deltas[k]
-            self._D_non_zero[new_row_cluster, k] += dnz_deltas[k]
+        if not 0 <= new_row_cluster < self.num_row_clusters:
+            raise ValueError("row cluster index out of range")
+
+        start, end = self._csr_copy.indptr[index:index + 2]
+        columns = self._csr_copy.indices[start:end]
+        nonzeros_by_cluster = np.bincount(
+            self._col_clusters[columns],
+            weights=self._csr_copy.data[start:end],
+            minlength=self.num_col_clusters,
+        )
+        block_counts = self.D_non_zero
+        block_counts[old_row_cluster, :] -= nonzeros_by_cluster
+        block_counts[new_row_cluster, :] += nonzeros_by_cluster
         self._row_clusters[index] = new_row_cluster
+        self._row_cluster_sizes[old_row_cluster] -= 1
+        self._row_cluster_sizes[new_row_cluster] += 1
 
     def update_self_graph_cluster(self, index, new_cluster):
         """Move a vertex on both axes while keeping a self-graph partition tied."""

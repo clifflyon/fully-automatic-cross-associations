@@ -144,21 +144,18 @@ class ClusterSearch:
     def update_best(self):
         if self._tracker.current_total_cost < self.best_cost:
             self.best_cost = self._tracker.current_total_cost
-            self.best_so_far = (
-                self._matrix.row_clusters[:],
-                self._matrix.col_clusters[:])
+            self.best_so_far = self._matrix.cluster_snapshot()
 
     def run(self, show_plot=True):
         """
         Run the clustering algorithm
         """
-        _axis = namedtuple("Axis", ("add_cluster", "reshape", "style"))
-        col_axis = _axis(self.add_col_cluster, self.reshape_col, "col")
-        row_axis = _axis(self.add_row_cluster, self.reshape_row, "row")
+        _axis = namedtuple("Axis", ("add_cluster", "style"))
+        col_axis = _axis(self.add_col_cluster, "col")
+        row_axis = _axis(self.add_row_cluster, "row")
         if self._matrix.is_self_graph:
             axes = (_axis(
                 self.add_self_graph_cluster,
-                self.reshape_self_graph,
                 "col",
             ),)
         else:
@@ -169,7 +166,10 @@ class ClusterSearch:
         while True:
             for axis in axes:
                 axis.add_cluster()
-                axis.reshape()
+                if self._matrix.is_self_graph:
+                    self.reshape_self_graph()
+                else:
+                    self.regroup()
                 self._matrix.defrag_clusters()
                 self.track()
                 logger.debug(self.get_cost_string(style=axis.style))
@@ -178,8 +178,7 @@ class ClusterSearch:
                 break
             if not self._tracker.global_improved():
                 break
-        (self._matrix._row_clusters,
-         self._matrix._col_clusters) = self.best_so_far
+        self._matrix.restore_clusters(self.best_so_far)
         self._matrix.defrag_clusters()
         self.track()
         logger.debug(self.get_cost_string(style="final"))
@@ -189,40 +188,30 @@ class ClusterSearch:
 
     def _reshape(self, orientation="row"):
         """
-        Given a clustering, see if it can be improved.
+        Repeatedly regroup one axis until its block cost stops improving.
         """
-        if orientation == "row":
-            cluster_labels = self._matrix.row_clusters
-            update_function = self._matrix.update_row_cluster
-        elif orientation == "col":
-            cluster_labels = self._matrix.col_clusters
-            update_function = self._matrix.update_col_cluster
-        elif orientation == "self":
-            if not self._matrix.is_self_graph:
-                raise ValueError("self reshape requires a self-graph")
-            cluster_labels = self._matrix.row_clusters
-            update_function = self._matrix.update_self_graph_cluster
-        else:
+        if orientation not in ("row", "col", "self"):
             raise ValueError("orientation must be 'row', 'col', or 'self'")
-        cluster_ids = np.unique(cluster_labels)
+        if orientation == "self" and not self._matrix.is_self_graph:
+            raise ValueError("self reshape requires a self-graph")
 
         while True:
             start_cost = self._matrix.cost[1]
-            for idx, _ in enumerate(cluster_labels):
-                best_alternative = -1
-                current_cost = float('inf')
-                for alternative in cluster_ids:
-                    update_function(idx, alternative)
-                    new_cost = self._matrix.cost[1]
-                    if new_cost < current_cost:
-                        current_cost = new_cost
-                        best_alternative = alternative
-                update_function(idx, best_alternative)
-
-            # in practice, reshape won't ever increase start cost
+            self._matrix.regroup(orientation=orientation)
             if self._matrix.cost[1] >= start_cost:
                 break
 
+            logger.debug("Intermediate cost {:.0f} (C2: {:.0f})".format(
+                *self._matrix.cost))
+
+    def regroup(self):
+        """Alternate row and column sweeps to a local block-cost minimum."""
+        while True:
+            start_cost = self._matrix.cost[1]
+            self._matrix.regroup(orientation="row")
+            self._matrix.regroup(orientation="col")
+            if self._matrix.cost[1] >= start_cost:
+                break
             logger.debug("Intermediate cost {:.0f} (C2: {:.0f})".format(
                 *self._matrix.cost))
 

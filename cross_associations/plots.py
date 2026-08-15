@@ -84,6 +84,7 @@ def plot_shaded(matrix_object):
     """
     col_counter = Counter(matrix_object.col_clusters)
     row_counter = Counter(matrix_object.row_clusters)
+    block_nonzeros = matrix_object.D_non_zero
     height, width = np.shape(matrix_object.matrix)
 
     fig1 = plt.figure()
@@ -95,10 +96,7 @@ def plot_shaded(matrix_object):
     for col, col_len in col_counter.most_common():
         row_offset = 0
         for row, row_len in row_counter.most_common():
-            density = get_density(matrix_object._dok_copy,
-                                  matrix_object.col_clusters,
-                                  matrix_object.row_clusters,
-                                  col, row)
+            density = block_nonzeros[row, col] / (row_len * col_len)
             ax1.add_patch(
                 patches.Rectangle(
                     (col_offset * 1.0, row_offset * 1.0),

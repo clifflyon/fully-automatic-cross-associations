@@ -23,6 +23,66 @@ def _brute_non_zero_counts(matrix):
     return counts
 
 
+def _brute_axis_assignments(matrix, orientation):
+    """Score a batch ReGroup sweep directly from every matrix cell."""
+    dense = matrix.matrix.toarray()
+    zero_bits, nonzero_bits = matrix._code_lengths()
+    bit_costs = (zero_bits, nonzero_bits)
+
+    if orientation == "row":
+        return [
+            int(np.argmin([
+                sum(
+                    bit_costs[int(dense[row, column])][
+                        candidate, matrix.col_clusters[column]
+                    ]
+                    for column in range(dense.shape[1])
+                )
+                for candidate in range(matrix.num_row_clusters)
+            ]))
+            for row in range(dense.shape[0])
+        ]
+
+    return [
+        int(np.argmin([
+            sum(
+                bit_costs[int(dense[row, column])][
+                    matrix.row_clusters[row], candidate
+                ]
+                for row in range(dense.shape[0])
+            )
+            for candidate in range(matrix.num_col_clusters)
+        ]))
+        for column in range(dense.shape[1])
+    ]
+
+
+def _brute_self_graph_assignments(matrix):
+    """Score each tied vertex move, counting its diagonal exactly once."""
+    dense = matrix.matrix.toarray()
+    zero_bits, nonzero_bits = matrix._code_lengths()
+    bit_costs = (zero_bits, nonzero_bits)
+    expected = []
+    for vertex in range(dense.shape[0]):
+        scores = []
+        for candidate in range(matrix.num_row_clusters):
+            score = 0
+            for row in range(dense.shape[0]):
+                for column in range(dense.shape[1]):
+                    if row != vertex and column != vertex:
+                        continue
+                    row_cluster = candidate if row == vertex \
+                        else matrix.row_clusters[row]
+                    col_cluster = candidate if column == vertex \
+                        else matrix.col_clusters[column]
+                    score += bit_costs[int(dense[row, column])][
+                        row_cluster, col_cluster
+                    ]
+            scores.append(score)
+        expected.append(int(np.argmin(scores)))
+    return expected
+
+
 def test_encoding_helpers_are_defined_at_zero_without_mutating_inputs():
     probabilities = np.array([0.0, 0.5, 1.0])
     integers = np.array([0, 1, 2, 3])
@@ -47,6 +107,11 @@ def test_initial_matrix_properties_and_homogeneous_cost():
     assert matrix.co_cluster_sizes.tolist() == [[6]]
     assert matrix.D_non_zero.tolist() == [[6]]
     assert matrix.cost[1] == 0
+
+
+def test_matrix_requires_nonempty_dimensions():
+    with pytest.raises(ValueError, match="dimensions"):
+        Matrix(csc_matrix((0, 3)))
 
 
 def test_mass_initialization_builds_non_empty_clusters_and_correct_counts():
@@ -99,6 +164,46 @@ def test_incremental_row_and_column_updates_match_full_recalculation():
     assert matrix.cluster_members(1, orientation="col") == [0]
 
 
+@pytest.mark.parametrize("orientation", ["row", "col"])
+def test_sparse_regroup_matches_brute_force_assignment_costs(orientation):
+    data = csc_matrix(
+        np.array(
+            [
+                [1, 1, 0, 0, 0],
+                [1, 0, 0, 1, 0],
+                [0, 0, 1, 1, 1],
+                [0, 1, 1, 0, 1],
+            ]
+        )
+    )
+    matrix = Matrix(data)
+    matrix.restore_clusters(([0, 1, 1, 0], [0, 1, 0, 1, 1]))
+    expected = _brute_axis_assignments(matrix, orientation)
+
+    assert matrix.regroup(orientation)
+
+    actual = matrix.row_clusters if orientation == "row" \
+        else matrix.col_clusters
+    assert actual == expected
+    np.testing.assert_array_equal(matrix.D_non_zero, _brute_non_zero_counts(matrix))
+
+
+def test_sparse_regroup_reports_unchanged_single_cluster():
+    matrix = Matrix(csc_matrix(np.eye(3)))
+
+    assert not matrix.regroup("row")
+    assert not matrix.regroup("col")
+
+
+def test_regroup_rejects_invalid_or_inapplicable_orientation():
+    matrix = Matrix(csc_matrix(np.eye(3)))
+
+    with pytest.raises(ValueError, match="orientation"):
+        matrix.regroup("diagonal")
+    with pytest.raises(ValueError, match="self-graph"):
+        matrix.regroup("self")
+
+
 def test_defrag_removes_empty_clusters_and_transforms_both_axes():
     matrix = Matrix(csc_matrix(np.eye(3)))
     matrix.cost
@@ -149,6 +254,36 @@ def test_self_graph_move_keeps_labels_tied_and_counts_consistent():
     assert matrix.cluster_members(1, orientation="self") == [1]
 
 
+def test_sparse_self_graph_regroup_matches_brute_force_with_diagonal():
+    data = csc_matrix(
+        np.array(
+            [
+                [0, 0, 0, 0],
+                [0, 1, 0, 0],
+                [1, 0, 0, 1],
+                [0, 1, 0, 0],
+            ]
+        )
+    )
+    matrix = Matrix(data, self_graph=True)
+    matrix.restore_clusters(([0, 0, 1, 1], [0, 0, 1, 1]))
+    expected = _brute_self_graph_assignments(matrix)
+
+    assert matrix.regroup("self")
+
+    assert matrix.row_clusters == expected
+    assert matrix.col_clusters == expected
+    np.testing.assert_array_equal(matrix.D_non_zero, _brute_non_zero_counts(matrix))
+
+
+def test_self_graph_regroup_rejects_inconsistent_internal_labels():
+    matrix = Matrix(csc_matrix(np.eye(3)), self_graph=True)
+    matrix._col_clusters[0] = 1
+
+    with pytest.raises(RuntimeError, match="inconsistent"):
+        matrix.regroup("self")
+
+
 def test_self_graph_operations_reject_regular_matrix():
     matrix = Matrix(csc_matrix(np.eye(2)))
 
@@ -156,6 +291,34 @@ def test_self_graph_operations_reject_regular_matrix():
         matrix.update_self_graph_cluster(0, 0)
     with pytest.raises(ValueError, match="self-graph"):
         matrix.max_entropy_cluster(orientation="self")
+
+
+def test_cluster_snapshots_restore_all_derived_statistics():
+    matrix = Matrix(csc_matrix(np.eye(3)))
+    snapshot = ([0, 1, 1], [1, 0, 1])
+
+    matrix.restore_clusters(snapshot)
+
+    assert matrix.cluster_snapshot() == snapshot
+    assert matrix.row_cluster_sizes == [1, 2]
+    assert matrix.col_cluster_sizes == [1, 2]
+    np.testing.assert_array_equal(matrix.D_non_zero, _brute_non_zero_counts(matrix))
+
+    with pytest.raises(ValueError, match="dimensions"):
+        matrix.restore_clusters(([0], [0]))
+
+    self_graph = Matrix(csc_matrix(np.eye(3)), self_graph=True)
+    with pytest.raises(ValueError, match="tied"):
+        self_graph.restore_clusters(([0, 0, 1], [0, 1, 1]))
+
+
+def test_incremental_updates_reject_out_of_range_cluster():
+    matrix = Matrix(csc_matrix(np.eye(2)))
+
+    with pytest.raises(ValueError, match="column cluster"):
+        matrix.update_col_cluster(0, 1)
+    with pytest.raises(ValueError, match="row cluster"):
+        matrix.update_row_cluster(0, 1)
 
 
 @pytest.mark.parametrize("method", ["cluster_members", "max_entropy_cluster"])
