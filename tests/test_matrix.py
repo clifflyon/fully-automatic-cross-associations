@@ -20,6 +20,34 @@ def test_empty_temporary_cluster_does_not_warn():
     assert np.isfinite(block_cost)
 
 
+def test_self_graph_requires_square_matrix():
+    with pytest.raises(ValueError, match="square"):
+        Matrix(csc_matrix((2, 3)), self_graph=True)
+
+
+def test_self_graph_move_keeps_labels_tied_and_counts_consistent():
+    data = csc_matrix(
+        np.array(
+            [
+                [1, 1, 0],
+                [0, 0, 1],
+                [1, 0, 0],
+            ]
+        )
+    )
+    matrix = Matrix(data, self_graph=True)
+    matrix.cost
+    matrix.hstack_dnz()
+    matrix.vstack_dnz()
+
+    matrix.update_self_graph_cluster(1, 1)
+
+    assert matrix.is_self_graph
+    assert matrix.row_clusters == matrix.col_clusters
+    np.testing.assert_array_equal(matrix.D_non_zero, [[2, 1], [1, 0]])
+    assert matrix.cluster_members(1, orientation="self") == [1]
+
+
 @pytest.mark.parametrize(
     ("dataset", "shape"),
     [

@@ -21,6 +21,28 @@ See every available dataset and command-line option with:
 uv run cross-associations --help
 ```
 
+## Self-graphs
+
+For a square adjacency matrix whose rows and columns represent the same vertex
+set, construct `Matrix` with `self_graph=True`. The search then maintains one
+shared partition: row and column cluster labels remain identical, and each
+vertex move accounts for its incoming and outgoing edges.
+
+```python
+from scipy.sparse import csc_matrix
+
+from cross_associations.cluster_search import ClusterSearch
+from cross_associations.matrix import Matrix
+
+adjacency = csc_matrix(...)  # A square binary adjacency matrix.
+matrix = Matrix(adjacency, self_graph=True)
+result = ClusterSearch(matrix).run(show_plot=False)
+
+print(result.row_clusters)  # Equal to result.col_clusters.
+```
+
+Directed self-graphs are supported; the matrix need not be symmetric.
+
 ## Testing
 
 ```sh
@@ -29,7 +51,7 @@ uv run pytest
 
 ## TODO
 
-- [ ] Handle self-graphs
+- [x] Handle self-graphs
 - [ ] More tests
 - [ ] Heuristic initialization
 - [X] Test all the data from the paper

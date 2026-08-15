@@ -146,10 +146,19 @@ class ClusterSearch:
         _axis = namedtuple("Axis", ("add_cluster", "reshape", "style"))
         col_axis = _axis(self.add_col_cluster, self.reshape_col, "col")
         row_axis = _axis(self.add_row_cluster, self.reshape_row, "row")
+        if self._matrix.is_self_graph:
+            axes = (_axis(
+                self.add_self_graph_cluster,
+                self.reshape_self_graph,
+                "col",
+            ),)
+        else:
+            axes = (col_axis, row_axis)
         self.track()
+        self.update_best()
         logger.debug("## Starting {}".format(self._tracker.matlab_style_cost))
         while True:
-            for axis in (col_axis, row_axis):
+            for axis in axes:
                 axis.add_cluster()
                 axis.reshape()
                 self._matrix.defrag_clusters()
@@ -167,6 +176,7 @@ class ClusterSearch:
         logger.debug(self.get_cost_string(style="final"))
         if show_plot:
             plot_shaded(self._matrix)
+        return self._matrix
 
     def _reshape(self, orientation="row"):
         """
@@ -178,6 +188,13 @@ class ClusterSearch:
         elif orientation == "col":
             cluster_labels = self._matrix.col_clusters
             update_function = self._matrix.update_col_cluster
+        elif orientation == "self":
+            if not self._matrix.is_self_graph:
+                raise ValueError("self reshape requires a self-graph")
+            cluster_labels = self._matrix.row_clusters
+            update_function = self._matrix.update_self_graph_cluster
+        else:
+            raise ValueError("orientation must be 'row', 'col', or 'self'")
         cluster_ids = np.unique(cluster_labels)
 
         while True:
@@ -212,6 +229,10 @@ class ClusterSearch:
         """
         self._reshape(orientation="row")
 
+    def reshape_self_graph(self):
+        """Reshape a self-graph while keeping row and column labels tied."""
+        self._reshape(orientation="self")
+
     def add_col_cluster(self):
         """
         Add a new column cluster
@@ -223,6 +244,10 @@ class ClusterSearch:
         Add a new row cluster
         """
         self._add_cluster(orientation="row")
+
+    def add_self_graph_cluster(self):
+        """Add one cluster shared by both axes of a self-graph."""
+        self._add_cluster(orientation="self")
 
     def _add_cluster(self, orientation="row"):
         """
@@ -240,6 +265,15 @@ class ClusterSearch:
             self._matrix.vstack_dnz()
             cluster_labels = self._matrix.row_clusters
             update_function = self._matrix.update_row_cluster
+        elif orientation == "self":
+            if not self._matrix.is_self_graph:
+                raise ValueError("self cluster addition requires a self-graph")
+            self._matrix.hstack_dnz()
+            self._matrix.vstack_dnz()
+            cluster_labels = self._matrix.row_clusters
+            update_function = self._matrix.update_self_graph_cluster
+        else:
+            raise ValueError("orientation must be 'row', 'col', or 'self'")
 
         new_cluster_index = max(cluster_labels) + 1
         for idx in self._matrix.cluster_members(
@@ -311,11 +345,11 @@ def _load_octave_sparse_matrix(mat_file):
     )
 
 
-def run_dataset(dataset="NCP", show_plot=True):
+def run_dataset(dataset="NCP", show_plot=True, self_graph=False):
     """Run the clustering algorithm for a bundled dataset."""
-    matrix = Matrix(load_dataset(dataset))
+    matrix = Matrix(load_dataset(dataset), self_graph=self_graph)
     cluster_search = ClusterSearch(matrix)
-    cluster_search.run(show_plot=show_plot)
+    return cluster_search.run(show_plot=show_plot)
 
 
 def main(argv=None):
@@ -337,8 +371,17 @@ def main(argv=None):
         action="store_true",
         help="run without displaying the result plot",
     )
+    parser.add_argument(
+        "--self-graph",
+        action="store_true",
+        help="treat a square adjacency matrix as a graph over one vertex set",
+    )
     args = parser.parse_args(argv)
-    run_dataset(args.dataset, show_plot=not args.no_plot)
+    run_dataset(
+        args.dataset,
+        show_plot=not args.no_plot,
+        self_graph=args.self_graph,
+    )
     return 0
 
 if __name__ == "__main__":

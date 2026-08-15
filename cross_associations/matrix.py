@@ -39,12 +39,15 @@ def _rc_cluster_cost(ary):
 
 
 class Matrix:
-    """ spare matrix and all the parameters """
+    """Sparse binary matrix and its cross-association parameters."""
 
-    def __init__(self, matrix_object):
+    def __init__(self, matrix_object, self_graph=False):
         # the _matrix object is assumed to be a csc matrix
         self._matrix = matrix_object
         num_rows, num_cols = self._matrix.shape
+        if self_graph and num_rows != num_cols:
+            raise ValueError("a self-graph adjacency matrix must be square")
+        self._self_graph = self_graph
         self._row_clusters = [0] * num_rows
         self._col_clusters = [0] * num_cols
         self._D_non_zero = None
@@ -67,6 +70,11 @@ class Matrix:
         Return the sparse matrix object
         """
         return self._matrix
+
+    @property
+    def is_self_graph(self):
+        """Whether rows and columns represent the same set of vertices."""
+        return self._self_graph
 
     @property
     def col_clusters(self):
@@ -101,6 +109,8 @@ class Matrix:
         self._D_non_zero = None
         self._cached_max_col_cluster = max(self._col_clusters)
         self._cached_max_row_cluster = max(self._row_clusters)
+        if self._self_graph:
+            assert self._row_clusters == self._col_clusters
 
     @property
     def row_cluster_sizes(self):
@@ -211,9 +221,26 @@ class Matrix:
         """
         entropy_terms = self._entropy_terms()
         if orientation == 'col':
-            return np.sum(entropy_terms, axis=0) / self.col_cluster_sizes
+            entropy_sums = np.sum(entropy_terms, axis=0)
+            cluster_sizes = self.col_cluster_sizes
         elif orientation == 'row':
-            return np.sum(entropy_terms, axis=1) / self.row_cluster_sizes
+            entropy_sums = np.sum(entropy_terms, axis=1)
+            cluster_sizes = self.row_cluster_sizes
+        elif orientation == 'self':
+            if not self._self_graph:
+                raise ValueError("self orientation requires a self-graph")
+            row_entropies = self._cluster_entropies(orientation="row")
+            col_entropies = self._cluster_entropies(orientation="col")
+            return row_entropies + col_entropies
+        else:
+            raise ValueError("orientation must be 'row', 'col', or 'self'")
+
+        return np.divide(
+            entropy_sums,
+            cluster_sizes,
+            out=np.zeros_like(entropy_sums),
+            where=np.asarray(cluster_sizes) != 0,
+        )
 
     def max_entropy_cluster(self, orientation="row"):
         """
@@ -245,6 +272,10 @@ class Matrix:
             Q = self._row_clusters
         elif orientation == 'col':
             Q = self._col_clusters
+        elif orientation == 'self' and self._self_graph:
+            Q = self._row_clusters
+        else:
+            raise ValueError("orientation must be 'row', 'col', or 'self'")
         return [_ for _, i in enumerate(Q) if i == index]
 
     def _get_row(self, index):
@@ -333,3 +364,12 @@ class Matrix:
             self._D_non_zero[old_row_cluster, k] -= dnz_deltas[k]
             self._D_non_zero[new_row_cluster, k] += dnz_deltas[k]
         self._row_clusters[index] = new_row_cluster
+
+    def update_self_graph_cluster(self, index, new_cluster):
+        """Move a vertex on both axes while keeping a self-graph partition tied."""
+        if not self._self_graph:
+            raise ValueError("paired cluster updates require a self-graph")
+        if self._row_clusters[index] != self._col_clusters[index]:
+            raise RuntimeError("self-graph row and column labels are inconsistent")
+        self.update_col_cluster(index, new_cluster)
+        self.update_row_cluster(index, new_cluster)
