@@ -6,7 +6,7 @@ sparse binary matrix
 from collections import Counter, defaultdict
 
 import numpy as np
-from numpy import ceil, exp, isfinite, log2
+from numpy import ceil, exp, log2
 
 
 def entropy_bits(ary):
@@ -171,10 +171,10 @@ class Matrix:
         assert np.all(Dnz >= 0)
         assert np.all(Dz >= 0)
 
-        Pz = Dz / Nxy
-        Pz[~isfinite(Pz)] = 0
-        Pnz = Dnz / Nxy
-        Pnz[~isfinite(Pnz)] = 0
+        # Empty temporary clusters have no entropy contribution. Avoid
+        # evaluating 0 / 0 for their blocks, which otherwise emits warnings.
+        Pz = np.divide(Dz, Nxy, out=np.zeros_like(Dz), where=Nxy != 0)
+        Pnz = np.divide(Dnz, Nxy, out=np.zeros_like(Dnz), where=Nxy != 0)
         entropy_terms = np.multiply(Dz, entropy_bits(Pz)) + \
             np.multiply(Dnz, entropy_bits(Pnz))
         return entropy_terms
