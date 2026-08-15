@@ -133,6 +133,8 @@ class ClusterSearch:
             fstring = '## k={:d} (l={:d}) Current {}'
         elif style == 'final':
             fstring = '## k={:d} l={:d} Final {}'
+        else:
+            raise ValueError("style must be 'col', 'row', or 'final'")
         return fstring.format(
             self._matrix.num_row_clusters,
             self._matrix.num_col_clusters,
@@ -345,7 +347,10 @@ def _load_octave_sparse_matrix(mat_file):
     if len(entries) != int(metadata["nnz"]):
         raise ValueError("incorrect sparse entry count in {}".format(mat_file))
 
-    rows, columns, values = zip(*entries)
+    if entries:
+        rows, columns, values = zip(*entries)
+    else:
+        rows, columns, values = (), (), ()
     return scipy.sparse.csc_matrix(
         (values, (rows, columns)),
         shape=(int(metadata["rows"]), int(metadata["columns"])),

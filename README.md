@@ -1,8 +1,11 @@
-# Fully-Automatic Cross Associations
+# Fully-Automatic Cross-Associations
 
-Python implementation of this [paper](https://pdfs.semanticscholar.org/da59/d7d674b6b20f9078b676b262d2a649bf59dc.pdf).
+A Python implementation of Chakrabarti, Papadimitriou, Modha, and
+Faloutsos's [Fully Automatic Cross-Associations](https://www.cs.cmu.edu/~christos/PUBLICATIONS/kdd04-cross-assoc.pdf).
+It finds row and column groups in a sparse binary matrix using a minimum
+description length objective, including the number of groups.
 
-## Getting Started
+## Getting started
 
 Install [`uv`](https://docs.astral.sh/uv/getting-started/installation/), then run:
 
@@ -11,9 +14,15 @@ uv run cross-associations NCP
 ```
 
 [`uv`](https://docs.astral.sh/uv/) creates the virtual environment, installs the
-locked dependencies, and runs the project. Replace `NCP` with another bundled
-dataset, such as `CP`, `PureZipf`, or `NoisyZipf`. Use `--no-plot` when running
-without a graphical display.
+locked dependencies, and runs the project. There is no separate activation or
+installation step.
+
+Replace `NCP` with another bundled dataset, such as `CP`, `PureZipf`, or
+`NoisyZipf`. Use `--no-plot` when running without a graphical display:
+
+```sh
+uv run cross-associations CP --no-plot
+```
 
 See every available dataset and command-line option with:
 
@@ -71,17 +80,14 @@ cluster counts.
 uv run pytest
 ```
 
-## TODO
-
-- [x] Handle self-graphs
-- [ ] More tests
-- [x] Heuristic initialization
-- [X] Test all the data from the paper
+The pytest suite treats warnings as errors, measures branch coverage, and
+enforces at least 95% project coverage. It also verifies that every bundled
+paper dataset loads as a binary sparse matrix.
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License; see [LICENSE](LICENSE).
 
 ## Acknowledgments
 
-* I always thought this was an elegant paper.
+I always thought this was an elegant paper.

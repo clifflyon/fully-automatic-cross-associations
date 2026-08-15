@@ -11,8 +11,7 @@ from numpy import ceil, exp, log2
 
 def entropy_bits(ary):
     """ -log2 of ary, defining -log2(0) ~approx Inf """
-    ary += exp(-700)
-    return -log2(ary)
+    return -log2(np.asarray(ary) + exp(-700))
 
 
 def logstar(num):
@@ -26,8 +25,8 @@ def logstar(num):
 
 def int_bits(ary):
     """ log2 of A, defining log2(0) = 0 and rounding up """
-    ary[ary == 0] = 1
-    return ceil(log2(ary))
+    ary = np.asarray(ary)
+    return ceil(log2(np.where(ary == 0, 1, ary)))
 
 
 def _rc_cluster_cost(ary):

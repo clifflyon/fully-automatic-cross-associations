@@ -21,11 +21,19 @@ cross-associations = "cross_associations.cluster_search:main"
 [dependency-groups]
 dev = [
     "pytest>=8.4,<10",
+    "pytest-cov>=6,<8",
 ]
 
 [tool.pytest.ini_options]
-addopts = "-W error"
+addopts = "-W error --cov=cross_associations --cov-report=term-missing"
 testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
 
 [tool.setuptools.package-data]
 cross_associations = ["data/*.mat"]

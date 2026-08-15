@@ -13,27 +13,24 @@ def generate_matrix(num_cols, num_rows, noise=0, num_patches=0):
     :param noise: random noise, in (0, 1)
     :param num_patches: how many "patches" to add
     """
+    if num_cols < 1 or num_rows < 1:
+        raise ValueError("matrix dimensions must be positive")
+    if not 0 <= noise <= 1:
+        raise ValueError("noise must be between 0 and 1")
+    if not 0 <= num_patches <= min(num_cols, num_rows):
+        raise ValueError("num_patches must fit on both matrix axes")
+
     random_matrix = np.random.binomial(1, noise, size=(num_rows, num_cols))
 
     if num_patches:
-        x_size = num_cols // num_patches
-        x_off = [_ for _ in range(0, num_cols - num_cols %
-                                  num_patches, x_size)]
+        row_groups = np.array_split(np.arange(num_rows), num_patches)
+        col_groups = np.array_split(np.arange(num_cols), num_patches)
+        for rows, columns in zip(row_groups, col_groups):
+            random_matrix[np.ix_(rows, columns)] = 1
 
-        y_size = num_cols // num_patches
-        y_off = [_ for _ in range(0, num_rows - num_rows %
-                                  num_patches, y_size)]
-
-        for i, x_val in enumerate(x_off):
-            x_begin = x_val
-            x_end = x_val + x_size
-            y_begin = y_off[i]
-            y_end = y_off[i] + y_size
-            random_matrix[x_begin:x_end, y_begin:y_end] = 1
-
-    random_matrix = random_matrix.transpose()
+    # Shuffle both axes independently while preserving the requested shape.
     np.random.shuffle(random_matrix)
-    random_matrix.transpose()
-    np.random.shuffle(random_matrix)
+    transposed = random_matrix.transpose()
+    np.random.shuffle(transposed)
 
-    return random_matrix
+    return transposed.transpose()

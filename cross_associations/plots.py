@@ -58,6 +58,7 @@ def plot_spy(matrix_object, markersize=2, color="blue"):
     ax1.spy(matrix_object.transformed_matrix,
             markersize=markersize, color=color)
     _show_or_close(fig1)
+    return fig1
 
 
 def plot_spy_original(matrix_object, markersize=2, color="blue"):
@@ -72,6 +73,7 @@ def plot_spy_original(matrix_object, markersize=2, color="blue"):
     ax1 = fig1.add_subplot(111, aspect='equal')
     ax1.spy(matrix_object.matrix, markersize=markersize, color=color)
     _show_or_close(fig1)
+    return fig1
 
 
 def plot_shaded(matrix_object):
@@ -100,8 +102,8 @@ def plot_shaded(matrix_object):
             ax1.add_patch(
                 patches.Rectangle(
                     (col_offset * 1.0, row_offset * 1.0),
-                    (col_offset + col_len) * 1.0,
-                    (row_offset + row_len) * 1.0,
+                    col_len * 1.0,
+                    row_len * 1.0,
                     facecolor=str(1.0 - density),
                     edgecolor="#0000FF",
                     linewidth=1
@@ -111,3 +113,4 @@ def plot_shaded(matrix_object):
         col_offset += col_counter[col]
     ax1.invert_yaxis()
     _show_or_close(fig1)
+    return fig1
