@@ -251,10 +251,10 @@ class Matrix:
         row_values = self._csr_copy[index]
         # if this is scipy, not numpy, get the proper values
         try:
-            row_values = row_values.toarray()[0]
+            row_values = row_values.toarray()
         except AttributeError:
             pass
-        return row_values
+        return np.asarray(row_values).ravel()
 
     def _get_col(self, index):
         col_values = self._matrix[:, index]
@@ -263,7 +263,7 @@ class Matrix:
             col_values = col_values.toarray()
         except AttributeError:
             pass
-        return col_values
+        return np.asarray(col_values).ravel()
 
     def hstack_dnz(self):
         """

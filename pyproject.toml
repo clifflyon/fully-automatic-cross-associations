@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fully-automatic-cross-associations"
+version = "0.1.0"
+description = "Fully-automatic cross associations for binary matrices"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+    "matplotlib>=3.10,<4",
+    "numpy>=2.3,<3",
+    "scipy>=1.16,<2",
+]
+
+[project.scripts]
+cross-associations = "cross_associations.cluster_search:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.4,<10",
+]
+
+[tool.pytest.ini_options]
+addopts = "-W error"
+testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+cross_associations = ["data/*.mat"]

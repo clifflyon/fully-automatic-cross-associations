@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from scipy.sparse import csc_matrix
 
+from cross_associations.cluster_search import available_datasets, load_dataset
 from cross_associations.matrix import Matrix
 
 
@@ -17,3 +18,23 @@ def test_empty_temporary_cluster_does_not_warn():
 
     assert np.isfinite(total_cost)
     assert np.isfinite(block_cost)
+
+
+@pytest.mark.parametrize(
+    ("dataset", "shape"),
+    [
+        ("CP", (295, 30)),
+        ("NCP", (295, 30)),
+        ("NZipf", (810, 900)),
+        ("NoisyZipf", (810, 900)),
+        ("PZipf", (810, 900)),
+        ("PureCP", (295, 30)),
+        ("PureZipf", (810, 900)),
+    ],
+)
+def test_bundled_dataset_loads_as_binary_sparse_matrix(dataset, shape):
+    matrix = load_dataset(dataset)
+
+    assert matrix.shape == shape
+    assert np.all(np.isin(matrix.data, (0, 1)))
+    assert dataset in available_datasets()

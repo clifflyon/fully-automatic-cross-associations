@@ -4,26 +4,39 @@ Python implementation of this [paper](https://pdfs.semanticscholar.org/da59/d7d6
 
 ## Getting Started
 
-```
-/path/to/python3 cluster_search.py
+Install [`uv`](https://docs.astral.sh/uv/getting-started/installation/), then run:
+
+```sh
+uv run cross-associations NCP
 ```
 
-### Prerequisites
+[`uv`](https://docs.astral.sh/uv/) creates the virtual environment, installs the
+locked dependencies, and runs the project. Replace `NCP` with another bundled
+dataset, such as `CP`, `PureZipf`, or `NoisyZipf`. Use `--no-plot` when running
+without a graphical display.
 
+See every available dataset and command-line option with:
+
+```sh
+uv run cross-associations --help
 ```
-pip install -r requirements.txt
+
+## Testing
+
+```sh
+uv run pytest
 ```
 
 ## TODO
 
 - [ ] Handle self-graphs
-- [ ] Tests
+- [ ] More tests
 - [ ] Heuristic initialization
 - [X] Test all the data from the paper
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE.md](LICENSE.md) file for details
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
 ## Acknowledgments
 

@@ -15,6 +15,14 @@ import numpy as np
 # from drawnow import drawnow, figure
 
 
+def _show_or_close(figure):
+    """Show a figure interactively, or close it under a headless backend."""
+    if plt.get_backend().lower() == "agg":
+        plt.close(figure)
+    else:
+        plt.show()
+
+
 def get_density(matrix, q_col, q_row, col_cluster, row_cluster):
     """
     Compute the density of a patch
@@ -49,7 +57,7 @@ def plot_spy(matrix_object, markersize=2, color="blue"):
 
     ax1.spy(matrix_object.transformed_matrix,
             markersize=markersize, color=color)
-    plt.show()
+    _show_or_close(fig1)
 
 
 def plot_spy_original(matrix_object, markersize=2, color="blue"):
@@ -63,7 +71,7 @@ def plot_spy_original(matrix_object, markersize=2, color="blue"):
     fig1 = plt.figure()
     ax1 = fig1.add_subplot(111, aspect='equal')
     ax1.spy(matrix_object.matrix, markersize=markersize, color=color)
-    plt.show()
+    _show_or_close(fig1)
 
 
 def plot_shaded(matrix_object):
@@ -102,4 +110,4 @@ def plot_shaded(matrix_object):
             row_offset += row_counter[row]
         col_offset += col_counter[col]
     ax1.invert_yaxis()
-    plt.show()
+    _show_or_close(fig1)

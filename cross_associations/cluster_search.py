@@ -1,19 +1,32 @@
 """
 perform a cluster search
 """
+import argparse
 import logging
 import random
 import sys
 from collections import namedtuple
 from math import inf
+from pathlib import Path
 
 import numpy as np
 import scipy.io
+import scipy.sparse
 
 from cross_associations.matrix import Matrix
 from cross_associations.plots import plot_shaded
 
 EPSILON = 1e-05
+DATA_DIR = Path(__file__).parent / "data"
+DATASETS = (
+    "CP",
+    "NCP",
+    "NZipf",
+    "NoisyZipf",
+    "PZipf",
+    "PureCP",
+    "PureZipf",
+)
 
 
 logging.basicConfig()
@@ -126,7 +139,7 @@ class ClusterSearch:
                 self._matrix.row_clusters[:],
                 self._matrix.col_clusters[:])
 
-    def run(self):
+    def run(self, show_plot=True):
         """
         Run the clustering algorithm
         """
@@ -152,7 +165,8 @@ class ClusterSearch:
         self._matrix.defrag_clusters()
         self.track()
         logger.debug(self.get_cost_string(style="final"))
-        plot_shaded(self._matrix)
+        if show_plot:
+            plot_shaded(self._matrix)
 
     def _reshape(self, orientation="row"):
         """
@@ -240,15 +254,91 @@ class ClusterSearch:
                 update_function(idx, original)
 
 
-def main():
-    """
-    Demo run
-    """
-    mat_file = 'data/NCP.mat'
-    loaded_matrix = scipy.io.loadmat(mat_file)
-    matrix = Matrix(loaded_matrix['NCP'])
+def available_datasets():
+    """Return the names of the bundled datasets."""
+    return [
+        name
+        for name in DATASETS
+        if (DATA_DIR / "{}.mat".format(name)).is_file()
+    ]
+
+
+def load_dataset(dataset):
+    """Load a bundled binary MATLAB or text-format Octave sparse matrix."""
+    if dataset not in available_datasets():
+        raise ValueError("unknown dataset: {}".format(dataset))
+
+    mat_file = DATA_DIR / "{}.mat".format(dataset)
+    with mat_file.open("rb") as file_handle:
+        is_octave_text = file_handle.read(1) == b"#"
+
+    if is_octave_text:
+        matrix = _load_octave_sparse_matrix(mat_file)
+    else:
+        loaded_matrix = scipy.io.loadmat(mat_file, spmatrix=True)
+        matrix = loaded_matrix[dataset]
+
+    if not np.all(np.isin(matrix.data, (0, 1))):
+        raise ValueError("dataset {} is not a binary matrix".format(dataset))
+    return matrix
+
+
+def _load_octave_sparse_matrix(mat_file):
+    """Load the sparse text format produced by Octave's save command."""
+    metadata = {}
+    entries = []
+    with mat_file.open(encoding="utf-8") as file_handle:
+        for line in file_handle:
+            if line.startswith("#"):
+                key, separator, value = line[1:].partition(":")
+                if separator:
+                    metadata[key.strip()] = value.strip()
+                continue
+            if not line.strip():
+                continue
+            row, column, value = line.split()
+            entries.append((int(row) - 1, int(column) - 1, float(value)))
+
+    if metadata.get("type") != "sparse matrix":
+        raise ValueError("unsupported Octave matrix type in {}".format(mat_file))
+    if len(entries) != int(metadata["nnz"]):
+        raise ValueError("incorrect sparse entry count in {}".format(mat_file))
+
+    rows, columns, values = zip(*entries)
+    return scipy.sparse.csc_matrix(
+        (values, (rows, columns)),
+        shape=(int(metadata["rows"]), int(metadata["columns"])),
+    )
+
+
+def run_dataset(dataset="NCP", show_plot=True):
+    """Run the clustering algorithm for a bundled dataset."""
+    matrix = Matrix(load_dataset(dataset))
     cluster_search = ClusterSearch(matrix)
-    cluster_search.run()
+    cluster_search.run(show_plot=show_plot)
+
+
+def main(argv=None):
+    """
+    Command-line entry point.
+    """
+    parser = argparse.ArgumentParser(
+        description="Run fully-automatic cross associations on a bundled dataset."
+    )
+    parser.add_argument(
+        "dataset",
+        nargs="?",
+        default="NCP",
+        choices=available_datasets(),
+        help="dataset to cluster (default: NCP)",
+    )
+    parser.add_argument(
+        "--no-plot",
+        action="store_true",
+        help="run without displaying the result plot",
+    )
+    args = parser.parse_args(argv)
+    run_dataset(args.dataset, show_plot=not args.no_plot)
     return 0
 
 if __name__ == "__main__":
