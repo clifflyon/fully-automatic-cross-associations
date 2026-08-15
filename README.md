@@ -84,6 +84,25 @@ The pytest suite treats warnings as errors, measures branch coverage, and
 enforces at least 95% project coverage. It also verifies that every bundled
 paper dataset loads as a binary sparse matrix.
 
+## Performance
+
+The regrouping kernel works from sparse sufficient statistics: CSR/CSC edge
+indices, cluster sizes, block nonzero counts, and precomputed block code
+lengths. It never materializes a dense row, column, or matrix. For a matrix
+`D`, the paper gives one complete ReGroup operation complexity of
+`O(nnz(D) * (k + l) * I)`, where `k` and `l` are the row and column cluster
+counts and `I` is the number of alternating assignment iterations.
+
+Run the repeatable kernel benchmark with:
+
+```sh
+uv run python benchmarks/benchmark_regroup.py
+```
+
+Its defaults exercise a 10,000 by 10,000 matrix containing 100,000 nonzeros
+and report median edge throughput. Timing is intentionally kept out of pytest
+because fixed wall-clock thresholds are unreliable across machines.
+
 ## License
 
 This project is licensed under the MIT License; see [LICENSE](LICENSE).
