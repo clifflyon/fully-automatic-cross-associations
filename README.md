@@ -43,6 +43,28 @@ print(result.row_clusters)  # Equal to result.col_clusters.
 
 Directed self-graphs are supported; the matrix need not be symmetric.
 
+## Initialization heuristics
+
+The default follows the paper's fully automatic search: start with one row and
+one column group, split the maximum-entropy group, and seed the new group with
+members whose removal lowers entropy. That behavior requires no parameters.
+
+For experimentation, the later MATLAB package's separate equal-edge-mass
+initializer is also available as an optional warm start:
+
+```python
+search = ClusterSearch(
+    Matrix(adjacency),
+    initial_row_clusters=2,
+    initial_col_clusters=3,
+)
+result = search.run(show_plot=False)
+```
+
+Rows and columns are ordered by nonzero mass and divided into non-empty groups
+with roughly equal mass. Self-graphs require equal initial row and column
+cluster counts.
+
 ## Testing
 
 ```sh
@@ -53,7 +75,7 @@ uv run pytest
 
 - [x] Handle self-graphs
 - [ ] More tests
-- [ ] Heuristic initialization
+- [x] Heuristic initialization
 - [X] Test all the data from the paper
 
 ## License

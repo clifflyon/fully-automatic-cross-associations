@@ -25,6 +25,50 @@ def test_self_graph_requires_square_matrix():
         Matrix(csc_matrix((2, 3)), self_graph=True)
 
 
+def test_mass_initialization_builds_non_empty_clusters_and_correct_counts():
+    data = csc_matrix(
+        np.array(
+            [
+                [1, 0, 0, 0],
+                [1, 1, 0, 0],
+                [1, 1, 1, 0],
+                [1, 1, 1, 1],
+            ]
+        )
+    )
+    matrix = Matrix(data)
+
+    matrix.initialize_clusters(2, 2)
+
+    assert all(size > 0 for size in matrix.row_cluster_sizes)
+    assert all(size > 0 for size in matrix.col_cluster_sizes)
+    assert matrix.D_non_zero.sum() == data.nnz
+
+
+def test_mass_initialization_falls_back_to_equal_sizes_for_zero_mass():
+    matrix = Matrix(csc_matrix((5, 4)))
+
+    matrix.initialize_clusters(2, 2)
+
+    assert sorted(matrix.row_cluster_sizes) == [2, 3]
+    assert sorted(matrix.col_cluster_sizes) == [2, 2]
+
+
+@pytest.mark.parametrize("num_clusters", [0, 5])
+def test_mass_initialization_rejects_invalid_cluster_count(num_clusters):
+    matrix = Matrix(csc_matrix((4, 4)))
+
+    with pytest.raises(ValueError, match="cluster count"):
+        matrix.initialize_clusters(num_clusters, 1)
+
+
+def test_self_graph_requires_equal_initial_cluster_counts():
+    matrix = Matrix(csc_matrix(np.eye(3)), self_graph=True)
+
+    with pytest.raises(ValueError, match="equal"):
+        matrix.initialize_clusters(1, 2)
+
+
 def test_self_graph_move_keeps_labels_tied_and_counts_consistent():
     data = csc_matrix(
         np.array(

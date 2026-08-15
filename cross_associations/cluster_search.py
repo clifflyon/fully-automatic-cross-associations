@@ -102,10 +102,17 @@ class ClusterSearch:
     Search for a good clustering: add a new cluster, reshape old clusters
     """
 
-    def __init__(self, matrix_object, random_seed=42):
+    def __init__(
+            self,
+            matrix_object,
+            random_seed=42,
+            initial_row_clusters=1,
+            initial_col_clusters=1):
         self._matrix = matrix_object
-        self._num_row_clusters = 1
-        self._num_col_clusters = 1
+        self._matrix.initialize_clusters(
+            num_row_clusters=initial_row_clusters,
+            num_col_clusters=initial_col_clusters,
+        )
         self._random_seed = random_seed
         self._tracker = CostTracker()
         np.random.seed(self._random_seed)
@@ -345,10 +352,19 @@ def _load_octave_sparse_matrix(mat_file):
     )
 
 
-def run_dataset(dataset="NCP", show_plot=True, self_graph=False):
+def run_dataset(
+        dataset="NCP",
+        show_plot=True,
+        self_graph=False,
+        initial_row_clusters=1,
+        initial_col_clusters=1):
     """Run the clustering algorithm for a bundled dataset."""
     matrix = Matrix(load_dataset(dataset), self_graph=self_graph)
-    cluster_search = ClusterSearch(matrix)
+    cluster_search = ClusterSearch(
+        matrix,
+        initial_row_clusters=initial_row_clusters,
+        initial_col_clusters=initial_col_clusters,
+    )
     return cluster_search.run(show_plot=show_plot)
 
 
@@ -376,11 +392,27 @@ def main(argv=None):
         action="store_true",
         help="treat a square adjacency matrix as a graph over one vertex set",
     )
+    parser.add_argument(
+        "--initial-row-clusters",
+        type=int,
+        default=1,
+        metavar="K",
+        help="warm-start with K equal-mass row clusters (default: 1)",
+    )
+    parser.add_argument(
+        "--initial-column-clusters",
+        type=int,
+        default=1,
+        metavar="L",
+        help="warm-start with L equal-mass column clusters (default: 1)",
+    )
     args = parser.parse_args(argv)
     run_dataset(
         args.dataset,
         show_plot=not args.no_plot,
         self_graph=args.self_graph,
+        initial_row_clusters=args.initial_row_clusters,
+        initial_col_clusters=args.initial_column_clusters,
     )
     return 0
 

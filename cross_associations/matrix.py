@@ -278,6 +278,57 @@ class Matrix:
             raise ValueError("orientation must be 'row', 'col', or 'self'")
         return [_ for _, i in enumerate(Q) if i == index]
 
+    @staticmethod
+    def _mass_labels(counts, num_clusters):
+        """Split sorted masses into non-empty, roughly equal-mass groups."""
+        counts = np.asarray(counts, dtype=float).ravel()
+        num_items = len(counts)
+        if not 1 <= num_clusters <= num_items:
+            raise ValueError("cluster count must be between 1 and axis length")
+        if num_clusters == 1:
+            return [0] * num_items
+
+        sorted_indices = np.argsort(counts, kind="stable")
+        if counts.sum() == 0:
+            groups = np.array_split(sorted_indices, num_clusters)
+        else:
+            groups = []
+            group_start = 0
+            cumulative_mass = np.cumsum(counts[sorted_indices])
+            total_mass = cumulative_mass[-1]
+            for cluster_index in range(num_clusters - 1):
+                target = total_mass * (cluster_index + 1) / num_clusters
+                group_end = int(np.searchsorted(cumulative_mass, target, side="left")) + 1
+                group_end = max(group_end, group_start + 1)
+                group_end = min(group_end, num_items - (num_clusters - cluster_index - 1))
+                groups.append(sorted_indices[group_start:group_end])
+                group_start = group_end
+            groups.append(sorted_indices[group_start:])
+
+        labels = np.empty(num_items, dtype=int)
+        for cluster_index, members in enumerate(groups):
+            labels[members] = cluster_index
+        return labels.tolist()
+
+    def initialize_clusters(self, num_row_clusters=1, num_col_clusters=1):
+        """Initialize labels using the MATLAB package's equal-mass heuristic."""
+        row_mass = np.asarray(self._matrix.sum(axis=1)).ravel()
+        col_mass = np.asarray(self._matrix.sum(axis=0)).ravel()
+
+        if self._self_graph:
+            if num_row_clusters != num_col_clusters:
+                raise ValueError("self-graphs require equal row and column cluster counts")
+            labels = self._mass_labels(row_mass + col_mass, num_row_clusters)
+            self._row_clusters = labels[:]
+            self._col_clusters = labels[:]
+        else:
+            self._row_clusters = self._mass_labels(row_mass, num_row_clusters)
+            self._col_clusters = self._mass_labels(col_mass, num_col_clusters)
+
+        self._cached_max_row_cluster = max(self._row_clusters)
+        self._cached_max_col_cluster = max(self._col_clusters)
+        self._D_non_zero = None
+
     def _get_row(self, index):
         row_values = self._csr_copy[index]
         # if this is scipy, not numpy, get the proper values
